@@ -1,0 +1,598 @@
+<!DOCTYPE html>
+<html lang="fa">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MetaChat | چت</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+</head>
+<body>
+  <div class="app">
+    <!-- اوورلی برای منوی موبایل -->
+    <div class="sidebar-overlay" id="sidebarOverlay"></div>
+    
+    <!-- سایدبار -->
+    <div class="sidebar" id="sidebar">
+      <div class="sidebar-header">
+        <h2>MetaChat</h2>
+      </div>
+      
+      <div class="sidebar-menu">
+        <div class="menu-item active" onclick="showSection('groups')">
+          <i class="fas fa-users"></i>
+          <span>گروه‌ها</span>
+        </div>
+        <div class="menu-item" onclick="showSection('private')">
+          <i class="fas fa-lock"></i>
+          <span>چت خصوصی</span>
+        </div>
+      </div>
+
+      <!-- بخش توکن -->
+      <div class="token-section">
+        <div class="token-box">
+          <h4><i class="fas fa-key"></i> توکن گروه</h4>
+          <div class="token-input-group">
+            <input type="text" id="groupToken" placeholder="مثال: 123ABC">
+            <button onclick="joinGroup()">
+              <i class="fas fa-sign-in-alt"></i> ورود
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- کاربران آنلاین -->
+      <div class="users-section">
+        <div class="users-header">
+          <h3><i class="fas fa-circle" style="color: #10b981; font-size: 10px;"></i> کاربران آنلاین</h3>
+          <span class="online-badge" id="onlineCount">۵</span>
+        </div>
+        
+        <div class="users-list-container">
+          <ul class="users-list" id="onlineUsers">
+            <!-- کاربران با جاوااسکریپت اضافه میشن -->
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <!-- بخش چت -->
+    <div class="chat-area">
+      <div class="chat-header">
+        <div class="header-right">
+          <button id="menuToggle" class="menu-toggle">
+            <i class="fas fa-bars"></i>
+          </button>
+          <h3><i class="fas fa-hashtag"></i> Public Chat</h3>
+        </div>
+        <span class="online-count" id="headerOnlineCount">
+          <i class="fas fa-circle" style="color: #10b981; font-size: 8px;"></i>
+          ۵ نفر آنلاین
+        </span>
+      </div>
+
+      <!-- پیام‌ها -->
+      <div class="messages-container" id="messages"></div>
+
+      <!-- ارسال پیام -->
+      <div class="message-input-container">
+        <div class="message-form">
+          <input type="text" id="msgInput" placeholder="...پیام خود را بنویسید">
+          <button id="sendBtn">
+            <i class="fas fa-paper-plane"></i> ارسال
+          </button>
+        </div>
+      </div>
+
+      <!-- فوتر -->
+      <footer class="footer">
+        <div class="copyright">
+          <i class="fas fa-code"></i> RamtinMeta
+        </div>
+        <div class="social-links">
+          <a href="https://t.me/qrqpr" target="_blank">
+            <i class="fab fa-telegram"></i> @qrqpr
+          </a>
+        </div>
+        <div class="year">۲۰۲۶</div>
+      </footer>
+    </div>
+  </div>
+
+  <!-- کد جاوااسکریپت -->
+  <script src="https://cdn.socket.io/4.5.0/socket.io.min.js"></script>
+  <script>
+    // ========== متغیرها ==========
+    let currentUser = localStorage.getItem('username') || 'کاربر';
+    let socket;
+    let onlineUsers = [];
+    let privateChats = {};
+    let openPrivateChats = [];
+    let messageIdCounter = 0;
+    let publicMessages = [];
+
+    // ========== منوی موبایل ==========
+    document.addEventListener('DOMContentLoaded', function() {
+      const menuToggle = document.getElementById('menuToggle');
+      const sidebar = document.getElementById('sidebar');
+      const overlay = document.getElementById('sidebarOverlay');
+      
+      if (menuToggle && sidebar && overlay) {
+        menuToggle.addEventListener('click', function() {
+          sidebar.classList.add('open');
+          overlay.classList.add('active');
+          document.body.style.overflow = 'hidden';
+        });
+        
+        overlay.addEventListener('click', function() {
+          sidebar.classList.remove('open');
+          overlay.classList.remove('active');
+          document.body.style.overflow = '';
+        });
+        
+        const menuItems = document.querySelectorAll('.menu-item');
+        menuItems.forEach(function(item) {
+          item.addEventListener('click', function() {
+            if (window.innerWidth <= 768) {
+              sidebar.classList.remove('open');
+              overlay.classList.remove('active');
+              document.body.style.overflow = '';
+            }
+          });
+        });
+        
+        window.addEventListener('resize', function() {
+          if (window.innerWidth > 768) {
+            sidebar.classList.remove('open');
+            overlay.classList.remove('active');
+            document.body.style.overflow = '';
+          }
+        });
+      }
+    });
+
+    // ========== بازیابی پیام‌های ذخیره شده ==========
+    function loadSavedMessages() {
+      let savedPrivate = localStorage.getItem('privateChats');
+      if (savedPrivate) {
+        try {
+          privateChats = JSON.parse(savedPrivate);
+          console.log('✅ پیام‌های خصوصی قبلی بازیابی شد');
+        } catch (e) {
+          console.log('❌ خطا در بازیابی پیام‌های خصوصی');
+        }
+      }
+      
+      let savedPublic = localStorage.getItem('publicMessages');
+      if (savedPublic) {
+        try {
+          publicMessages = JSON.parse(savedPublic);
+          console.log('✅ پیام‌های عمومی قبلی بازیابی شد');
+          publicMessages.forEach(msg => {
+            displayPublicMessage(msg.text, msg.sender, msg.time, msg.isOwn);
+          });
+        } catch (e) {
+          console.log('❌ خطا در بازیابی پیام‌های عمومی');
+        }
+      }
+    }
+
+    function saveMessages() {
+      localStorage.setItem('privateChats', JSON.stringify(privateChats));
+      localStorage.setItem('publicMessages', JSON.stringify(publicMessages));
+    }
+
+    // ========== اتصال به سرور ==========
+    function connectToServer() {
+      socket = io('http://localhost:3000');
+      
+      socket.on('connect', () => {
+        console.log('✅ به سرور وصل شد');
+        socket.emit('user-login', currentUser);
+      });
+      
+      socket.on('login-success', () => {
+        addMessage('به سرور متصل شدید', 'سیستم');
+      });
+      
+      socket.on('online-users', (users) => {
+        onlineUsers = users.filter(u => u !== currentUser);
+        updateOnlineUsers(onlineUsers);
+      });
+      
+      socket.on('new-public-message', (data) => {
+        console.log('📢 پیام عمومی:', data);
+        
+        if (!data.isOwn) {
+          const now = new Date();
+          const time = now.getHours() + ':' + (now.getMinutes() < 10 ? '0' : '') + now.getMinutes();
+          
+          publicMessages.push({
+            text: data.text,
+            sender: data.sender,
+            time: time,
+            isOwn: false
+          });
+          
+          if (publicMessages.length > 100) {
+            publicMessages = publicMessages.slice(-100);
+          }
+          saveMessages();
+          
+          displayPublicMessage(data.text, data.sender, time, false);
+        }
+      });
+      
+      socket.on('new-private-message', (data) => {
+        if (!openPrivateChats.includes(data.sender)) {
+          openPrivateChat(data.sender);
+        }
+        
+        if (!privateChats[data.sender]) {
+          privateChats[data.sender] = [];
+        }
+        privateChats[data.sender].push({
+          text: data.text,
+          sender: data.sender,
+          time: data.time,
+          id: data.messageId,
+          status: 'delivered'
+        });
+        saveMessages();
+        
+        addPrivateMessageToBox(data.sender, data.text, data.sender, data.time, data.messageId, 'delivered');
+        
+        socket.emit('message-read', {
+          messageId: data.messageId,
+          from: data.sender,
+          to: currentUser
+        });
+      });
+      
+      socket.on('message-status', (data) => {
+        updateMessageTick(data.tempId || data.messageId, data.status);
+        saveMessages();
+      });
+      
+      socket.on('connect_error', (err) => {
+        console.log('❌ خطا در اتصال:', err);
+        addMessage('خطا در اتصال به سرور', 'سیستم');
+      });
+    }
+    
+    // ========== به‌روزرسانی لیست کاربران ==========
+    function updateOnlineUsers(users) {
+      const usersList = document.getElementById('onlineUsers');
+      const onlineCount = document.getElementById('onlineCount');
+      const headerCount = document.getElementById('headerOnlineCount');
+      
+      if (!usersList) return;
+      
+      if (onlineCount) onlineCount.innerText = users.length;
+      if (headerCount) {
+        headerCount.innerHTML = `<i class="fas fa-circle" style="color: #10b981;"></i> ${users.length} نفر آنلاین`;
+      }
+      
+      usersList.innerHTML = '';
+      users.forEach(user => {
+        const li = document.createElement('li');
+        li.innerHTML = `<span class="user-status"></span>${user}`;
+        li.style.cursor = 'pointer';
+        li.onclick = () => openPrivateChat(user);
+        usersList.appendChild(li);
+      });
+    }
+    
+    // ========== نمایش پیام عمومی در صفحه ==========
+    function displayPublicMessage(text, sender, time, isOwn) {
+      const messagesDiv = document.getElementById('messages');
+      if (!messagesDiv) return;
+      
+      const messageDiv = document.createElement('div');
+      
+      if (sender === 'سیستم') {
+        messageDiv.className = 'message system';
+        messageDiv.innerHTML = '<div class="message-sender">🤖 سیستم</div>' + text + '<div class="message-time">' + time + '</div>';
+      } else if (isOwn) {
+        messageDiv.className = 'message own';
+        messageDiv.innerHTML = '<div class="message-sender">' + sender + '</div>' + text + '<div class="message-time">' + time + '</div>';
+      } else {
+        messageDiv.className = 'message other';
+        messageDiv.innerHTML = '<div class="message-sender">' + sender + '</div>' + text + '<div class="message-time">' + time + '</div>';
+      }
+      
+      messagesDiv.appendChild(messageDiv);
+      messagesDiv.scrollTop = messagesDiv.scrollHeight;
+    }
+    
+    // ========== اضافه کردن پیام (برای سازگاری) ==========
+    function addMessage(text, sender, isOwn = false) {
+      const now = new Date();
+      const time = now.getHours() + ':' + (now.getMinutes() < 10 ? '0' : '') + now.getMinutes();
+      
+      if (sender !== 'سیستم') {
+        publicMessages.push({
+          text: text,
+          sender: sender,
+          time: time,
+          isOwn: isOwn
+        });
+        
+        if (publicMessages.length > 100) {
+          publicMessages = publicMessages.slice(-100);
+        }
+        saveMessages();
+      }
+      
+      displayPublicMessage(text, sender, time, isOwn);
+    }
+    
+    // ========== ارسال پیام عمومی ==========
+    function sendPublicMessage() {
+      const input = document.getElementById('msgInput');
+      const msg = input.value.trim();
+      if (msg === '') return;
+      
+      const now = new Date();
+      const time = now.getHours() + ':' + (now.getMinutes() < 10 ? '0' : '') + now.getMinutes();
+      
+      publicMessages.push({
+        text: msg,
+        sender: currentUser,
+        time: time,
+        isOwn: true
+      });
+      
+      if (publicMessages.length > 100) {
+        publicMessages = publicMessages.slice(-100);
+      }
+      saveMessages();
+      
+      displayPublicMessage(msg, currentUser, time, true);
+      
+      if (socket && socket.connected) {
+        socket.emit('public-message', {
+          text: msg,
+          sender: currentUser
+        });
+      }
+      
+      input.value = '';
+    }
+    
+    // ========== ارسال پیام خصوصی ==========
+    function sendPrivateMessage(toUsername) {
+      const input = document.getElementById('privateInput_' + toUsername);
+      const msg = input.value.trim();
+      if (!msg) return;
+      
+      const tempId = Date.now();
+      const time = new Date().toLocaleTimeString('fa-IR');
+      
+      if (!privateChats[toUsername]) {
+        privateChats[toUsername] = [];
+      }
+      privateChats[toUsername].push({
+        text: msg,
+        sender: 'me',
+        time: time,
+        id: tempId,
+        status: 'sent'
+      });
+      saveMessages();
+      
+      addPrivateMessageToBox(toUsername, msg, 'me', time, tempId, 'sent');
+      
+      if (socket && socket.connected) {
+        socket.emit('private-message', {
+          to: toUsername,
+          from: currentUser,
+          text: msg,
+          tempId: tempId
+        });
+      }
+      
+      input.value = '';
+    }
+    
+    // ========== باز کردن چت خصوصی ==========
+    function openPrivateChat(username) {
+      if (openPrivateChats.includes(username)) {
+        bringToFront(username);
+        return;
+      }
+      
+      createPrivateChatBox(username);
+      openPrivateChats.push(username);
+      
+      if (!privateChats[username]) {
+        privateChats[username] = [];
+      }
+      
+      setTimeout(() => {
+        const messagesDiv = document.getElementById('privateMessages_' + username);
+        if (messagesDiv && privateChats[username]) {
+          messagesDiv.innerHTML = '';
+          privateChats[username].forEach(msg => {
+            addPrivateMessageToBox(username, msg.text, msg.sender, msg.time, msg.id, msg.status || 'sent');
+          });
+        }
+      }, 200);
+    }
+    
+    // ========== ساخت باکس چت ==========
+    function createPrivateChatBox(username) {
+      if (document.getElementById('privateChat_' + username)) return;
+      
+      const index = openPrivateChats.length;
+      const right = 20 + (index * 320) + 'px';
+      
+      const chatBox = document.createElement('div');
+      chatBox.id = 'privateChat_' + username;
+      chatBox.className = 'private-chat-container';
+      chatBox.style.right = right;
+      
+      chatBox.innerHTML = `
+        <div class="private-header">
+          <h4><i class="fas fa-user"></i> ${username}</h4>
+          <div>
+            <button onclick="minimizePrivateChat('${username}')" class="private-btn"><i class="fas fa-window-minimize"></i></button>
+            <button onclick="closePrivateChat('${username}')" class="private-btn"><i class="fas fa-times"></i></button>
+          </div>
+        </div>
+        <div class="private-messages" id="privateMessages_${username}"></div>
+        <div class="private-input">
+          <input type="text" id="privateInput_${username}" placeholder="پیام به ${username}...">
+          <button onclick="sendPrivateMessage('${username}')"><i class="fas fa-paper-plane"></i></button>
+        </div>
+      `;
+      
+      document.body.appendChild(chatBox);
+      
+      document.getElementById('privateInput_' + username).onkeypress = (e) => {
+        if (e.key === 'Enter') sendPrivateMessage(username);
+      };
+    }
+    
+    // ========== اضافه کردن پیام به باکس ==========
+    function addPrivateMessageToBox(username, text, sender, time, msgId, status) {
+      const messagesDiv = document.getElementById('privateMessages_' + username);
+      if (!messagesDiv) return;
+      
+      if (document.getElementById('msg_' + msgId)) return;
+      
+      const msgDiv = document.createElement('div');
+      msgDiv.id = 'msg_' + msgId;
+      msgDiv.className = `private-message ${sender === 'me' ? 'own' : 'other'}`;
+      
+      let statusIcon = '';
+      if (sender === 'me') {
+        if (status === 'sent') statusIcon = '<span class="message-status">✅</span>';
+        else if (status === 'delivered') statusIcon = '<span class="message-status">✅✅</span>';
+      }
+      
+      msgDiv.innerHTML = `
+        <div class="private-sender">${sender === 'me' ? 'شما' : sender}</div>
+        <div class="private-text">${text}</div>
+        <div class="private-footer">
+          <span class="private-time">${time}</span>
+          ${statusIcon}
+        </div>
+      `;
+      
+      messagesDiv.appendChild(msgDiv);
+      messagesDiv.scrollTop = messagesDiv.scrollHeight;
+    }
+    
+    // ========== به‌روزرسانی تیک ==========
+    function updateMessageTick(messageId, status) {
+      const msgElement = document.getElementById('msg_' + messageId);
+      if (msgElement) {
+        const statusSpan = msgElement.querySelector('.message-status');
+        if (statusSpan) {
+          if (status === 'sent') statusSpan.innerHTML = '✅';
+          else if (status === 'delivered') statusSpan.innerHTML = '✅✅';
+        }
+        
+        for (let user in privateChats) {
+          let msg = privateChats[user]?.find(m => m.id == messageId);
+          if (msg) {
+            msg.status = status;
+            saveMessages();
+            break;
+          }
+        }
+      }
+    }
+    
+    // ========== توابع کمکی چت خصوصی ==========
+    function minimizePrivateChat(username) {
+      const box = document.getElementById('privateChat_' + username);
+      if (box) box.classList.toggle('minimized');
+    }
+    
+    function closePrivateChat(username) {
+      const box = document.getElementById('privateChat_' + username);
+      if (box) {
+        box.remove();
+        const index = openPrivateChats.indexOf(username);
+        if (index > -1) openPrivateChats.splice(index, 1);
+      }
+    }
+    
+    function bringToFront(username) {
+      document.querySelectorAll('.private-chat-container').forEach(box => {
+        box.style.zIndex = 1000;
+      });
+      const box = document.getElementById('privateChat_' + username);
+      if (box) box.style.zIndex = 2000;
+    }
+    
+    // ========== نمایش بخش‌ها ==========
+    function showSection(section) {
+      document.querySelectorAll('.menu-item').forEach(item => {
+        item.classList.remove('active');
+      });
+      event.currentTarget.classList.add('active');
+      
+      if (section === 'groups') {
+        addMessage('به بخش گروه‌ها وارد شدید', 'سیستم');
+      } else if (section === 'private') {
+        addMessage('🔒 روی نام هر کاربر کلیک کنید تا چت خصوصی باز شود', 'سیستم');
+      }
+    }
+    
+    // ========== ورود به گروه ==========
+    function joinGroup() {
+      let token = document.getElementById('groupToken').value.trim();
+      if (token === '') {
+        alert('لطفاً توکن را وارد کنید');
+        return;
+      }
+      addMessage('در حال ورود به گروه با توکن ' + token + '...', 'سیستم');
+      setTimeout(() => {
+        addMessage('✅ با موفقیت وارد گروه شدید', 'سیستم');
+        document.getElementById('groupToken').value = '';
+      }, 1500);
+    }
+    
+    // ========== تنظیم دکمه ارسال ==========
+    document.addEventListener('DOMContentLoaded', () => {
+      const sendBtn = document.getElementById('sendBtn');
+      const msgInput = document.getElementById('msgInput');
+      
+      if (sendBtn) {
+        sendBtn.onclick = sendPublicMessage;
+      }
+      
+      if (msgInput) {
+        msgInput.onkeypress = (e) => {
+          if (e.key === 'Enter') {
+            sendPublicMessage();
+          }
+        };
+      }
+    });
+    
+    setInterval(saveMessages, 5000);
+    
+    window.onload = function() {
+      loadSavedMessages();
+      connectToServer();
+      addMessage('به متاچت خوش آمدید ' + currentUser + ' عزیز', 'سیستم');
+      
+      if (publicMessages.length === 0) {
+        setTimeout(() => {
+          addMessage('سلام به همه', 'علی');
+          addMessage('خوش اومدید', 'محمد رضا');
+        }, 1000);
+      }
+    };
+
+    window.addEventListener('beforeunload', () => {
+      saveMessages();
+    });
+  </script>
+</body>
+</html>
